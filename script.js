@@ -36,7 +36,7 @@ function yearOfLabel(s) {
 
 function clean(data) {
   const warnings = [], fixes = [], seen = new Set(), records = [], ids = {};
-  const warn = (text, year = null) => warnings.push({text, year});
+  const warn = (text, year = null, badge = 'Check data') => warnings.push({text, year, badge});
 
   data.filings.forEach((raw, i) => {
     if (!raw || !raw.id || !raw.form) return warn(`Record ${i + 1} skipped: no ID or form.`);
@@ -53,6 +53,9 @@ function clean(data) {
         r[k] = ok && factor ? +(raw[k] * factor).toFixed(5) : null;
       }
       if (factor && r.unit !== 'lakhs') fixes.push(`${r.id}: converted from ${r.unit} to lakhs.`);
+    } else if (r.form === 'Annual return') {
+      r.year = yearOfLabel(r.financial_year);
+      if (r.year === null) warn(`${r.id}: unreadable financial year.`);
     } else r.year = r.date ? yearOfDate(r.date) : null;
 
     const same = {...r, filed: r.date ?? raw.filed, unit: r.revenue === undefined ? r.unit : null};
@@ -77,13 +80,13 @@ function clean(data) {
     const revised = differ && v.all.every(r => r.date) && /revised/i.test(last.note || '') && v.all.at(-2).date < last.date;
     if (v.all.some(r => r.clash) || (differ && !revised)) {
       v.conflict = true;
-      warn(`Accounts for ${fy(+y)} conflict, so no figures are shown.`, +y);
+      warn(`Accounts for ${fy(+y)} conflict, so no figures are shown.`, +y, 'Figures conflict');
       continue;
     }
     Object.assign(v, {revenue: last.revenue, profit: last.profit, id: last.id, unit: last.unit, raw: data.filings.find(f => f?.id === last.id && f.financial_year === last.financial_year)});
     if (revised) {
       v.old = v.all.at(-2);
-      warn(`${fy(+y)} accounts were revised. The later filing (${last.id}) is used.`, +y);
+      warn(`${fy(+y)} accounts were revised. The later filing (${last.id}) is used.`, +y, 'Revised');
     }
   }
 
@@ -98,14 +101,14 @@ function clean(data) {
     v.assumed = true;
     v.revenue *= 100;
     if (v.profit !== null) v.profit *= 100;
-    warn(`${fy(y)} revenue: ${shown(v, 'revenue')}.`, y);
+    warn(`${fy(y)}: revenue ${shown(v, 'revenue')}; profit ${shown(v, 'profit')}.`, y, 'Assumed unit');
   }
 
   const keys = Object.keys(years).map(Number).sort((a, b) => a - b);
   const range = [];
   if (keys.length) for (let y = keys[0]; y <= keys.at(-1); y++) range.push(y);
   for (const y of range) {
-    if (!years[y]) warn(`Accounts for ${fy(y)} are not in this data.`, y);
+    if (!years[y]) warn(`Accounts for ${fy(y)} are not in this data.`, y, 'No accounts');
     const a = years[y]?.revenue, b = years[y - 1]?.revenue;
     if (a != null && b != null && Math.max(a, b) > 0 && Math.max(a, b) >= 10 * Math.min(a, b))
       warn(`Revenue changes 10 times or more in ${fy(y)}. Please verify.`, y);
@@ -121,7 +124,7 @@ function clean(data) {
     if (!loan) warn(`${e.id}: repayment with no matching loan in this data.`, e.year);
     else {
       loan.repaid = e;
-      if (e.date && loan.date && e.date < loan.date) warn(`The repayment (${e.id}) is dated before its loan (${loan.id}). Please verify.`, e.year);
+      if (e.date && loan.date && e.date < loan.date) warn(`The repayment (${e.id}) is dated before its loan (${loan.id}). Please verify.`, e.year, 'Check loan date');
     }
   }
 
@@ -174,13 +177,13 @@ function cards(c) {
     const n = v[k], label = `${k === 'profit' && n < 0 ? 'Loss' : name}, ${fy(y)}`;
     if (v.conflict) return [label, 'Unclear', 'The filed figures conflict.'];
     if (n === null) return [label, 'Not given'];
-    const note = v.assumed ? `Assumed crores (filed as ${v.raw[k]} lakhs)` : '';
+    const note = v.assumed ? 'Assumed unit' : '';
     const tone = k === 'profit' ? (n < 0 ? 'red' : n > 0 ? 'green' : '') : '';
     return [label, k === 'profit' && n === 0 ? 'Broke even' : money(n), note, tone];
   };
   return [figure('revenue', 'Revenue'), figure('profit', 'Profit'),
-    ['Loss-making years', !known.length ? 'Unknown' : losses.length ? String(losses.length) : 'None',
-      losses.length ? list(losses.map(fy)) : known.length ? 'In the profit figures available' : '', losses.length ? 'red' : '']];
+    ['Loss-making years', !known.length ? 'Unknown' : losses.length ? list(losses.map(fy)) : 'None',
+      known.length && !losses.length ? 'In the profit figures available' : '', losses.length ? 'loss' : '']];
 }
 
 function eventText(e, c) {
@@ -192,7 +195,7 @@ function eventText(e, c) {
     case 'Loan repaid': return `A repayment of ${rs(e.amount_inr)} to ${e.lender || 'an unnamed lender'} was recorded.`;
     case 'Director joined': return `${e.name} joined as director.`;
     case 'Director left': return `${e.name} left as director.`;
-    case 'Annual return': return num(e.shareholders) ? `The annual return for ${e.financial_year} listed ${fmt(e.shareholders)} shareholders.` : 'An annual return was filed.';
+    case 'Annual return': return num(e.shareholders) ? `${fmt(e.shareholders)} shareholders reported.` : 'An annual return was filed.';
     default: return `Another filing was made: ${e.form}.`;
   }
 }
@@ -211,17 +214,17 @@ function chart(el, c, key) {
   const vals = c.range.map(y => c.years[y]?.[key] ?? null);
   const real = vals.filter(v => v !== null);
   const max = Math.max(0, ...real), min = Math.min(0, ...real), span = max - min || 1;
-  const py = v => top + (max - v) / span * ph, zero = py(0), height = top + ph + 80;
+  const py = v => top + (max - v) / span * ph, zero = py(0), height = top + ph + 96;
   const x = i => col * (i + .5), boxes = [];
   let shapes = '', labels = '';
   // Draws a label only if it fits without covering another one
-  const label = (lines, cx, y) => {
+  const label = (lines, cx, y, cls = '') => {
     const w = Math.max(...lines.map(t => t.length)) * 6.5;
     const at = Math.min(Math.max(cx, w / 2 + 2), W - w / 2 - 2);
     const box = [at - w / 2 - 1, at + w / 2 + 1, y - 12, y + (lines.length - 1) * 14 + 3];
     if (boxes.some(o => box[0] < o[1] && box[1] > o[0] && box[2] < o[3] && box[3] > o[2])) return;
     boxes.push(box);
-    labels += lines.map((t, i) => `<text x="${at}" y="${y + i * 14}">${t}</text>`).join('');
+    labels += lines.map((t, i) => `<text class="${cls}" x="${at}" y="${y + i * 14}">${t}</text>`).join('');
   };
 
   c.range.forEach((yr, i) => {
@@ -256,12 +259,13 @@ function chart(el, c, key) {
     if (v === null) { if (col >= 56) label([c.years[c.range[i]]?.conflict ? 'Unclear' : 'No data'], x(i), top + ph / 2); continue; }
     const lines = [signed(v)];
     if (c.years[c.range[i]].assumed) lines.unshift('Assumed');
-    if (v < 0) lines.push('Loss');
-    label(lines, x(i), v < 0 ? py(v) + 16 : py(v) - 12 - (lines.length - 1) * 14);
+    label(lines, x(i), v < 0 ? py(v) + 16 : py(v) - 12 - (lines.length - 1) * 14, v < 0 ? 'loss' : '');
   }
-  for (const i of new Set([n - 1, 0, ...vals.map((_, i) => n - 1 - i)])) if (i >= 0) {
+  const isLoss = i => key === 'profit' && vals[i] < 0;
+  const lossYears = vals.map((_, i) => i).filter(isLoss);
+  for (const i of new Set([...lossYears, n - 1, 0, ...vals.map((_, i) => n - 1 - i)])) if (i >= 0) {
     const yr = c.range[i];
-    label([col < 56 ? fy(yr).slice(2) : fy(yr), ...(yr === c.part && col >= 62 ? ['part year'] : [])], x(i), top + ph + 60);
+    label([col < 56 ? fy(yr).slice(2) : fy(yr), ...(isLoss(i) ? ['Loss'] : []), ...(yr === c.part && col >= 62 ? ['part year'] : [])], x(i), top + ph + 60, isLoss(i) ? 'loss' : '');
   }
   el.innerHTML = `<svg width="${W}" height="${height}" role="img" aria-label="${key} by financial year">${shapes}<line x1="0" x2="${W}" y1="${zero}" y2="${zero}" stroke="var(--mute)"/>${labels}</svg>`;
 }
@@ -281,24 +285,28 @@ function render(c) {
   $('headline').textContent = headline(c);
   const compared = c.range.filter(y => y !== c.part && c.years[y]?.revenue != null).length > 1;
   $('skip').textContent = compared && c.part !== null ? `${fy(c.part)} is left out of the comparison: the company was set up partway through it.` : '';
-  for (const id of ['cards', 'story', 'facts', 'warnings', 'fixes', 'assumed']) $(id).replaceChildren();
+  for (const id of ['cards', 'story', 'facts', 'warnings', 'fixes']) $(id).replaceChildren();
   for (const [name, value, note, tone] of cards(c)) {
-    const card = add($('cards'), 'div', '', 'card');
+    const card = add($('cards'), 'div', '', `card ${tone === 'loss' ? 'loss' : ''}`);
     add(card, 'span', name, 'small');
-    add(card, 'strong', value, `value ${tone || ''}`);
+    const big = add(card, 'strong', value, `value ${tone || ''}`);
+    big.style.setProperty('--n', value.length);
     if (note) add(card, 'span', note, 'small');
   }
+  const jump = add($('cards'), 'a', '', 'card alert');
+  jump.href = '#checks';
+  add(jump, 'span', 'Data warnings', 'small');
+  add(jump, 'strong', String(c.warnings.length), 'value').style.setProperty('--n', 3);
+  add(jump, 'span', c.warnings.length ? 'See the list' : 'None found', 'small');
   charts();
   const assumed = c.range.filter(y => c.years[y]?.assumed);
   $('legend').textContent = [c.range.some(y => c.years[y]?.revenue == null) && 'Shaded: no usable figure.',
-    assumed.length && 'Diamond and dashed line: assumed unit.', c.part !== null && `${fy(c.part)} is a part year.`].filter(Boolean).join(' ');
-  for (const y of assumed)
-    add($('assumed'), 'p', `${fy(y)}: revenue ${shown(c.years[y], 'revenue')}; profit ${shown(c.years[y], 'profit')}.`);
+    assumed.length && 'Diamond and dashed line: assumed unit.'].filter(Boolean).join(' ');
 
   const all = [...new Set([...c.range, ...c.events.map(e => e.year)])].sort((a, b) => (a ?? 1e9) - (b ?? 1e9));
   for (const y of all) {
     const item = add($('story'), 'li', '');
-    add(item, 'h4', y === null ? 'Date unreadable' : fy(y) + (y === c.part ? ' (part year)' : ''));
+    add(item, 'h4', y === null ? 'Year unclear' : fy(y) + (y === c.part ? ' (part year)' : ''));
     const events = c.events.filter(e => e.year === y), done = new Set();
     for (const e of events) {
       if (done.has(e)) continue;
@@ -308,11 +316,15 @@ function render(c) {
     }
     const v = c.years[y];
     if (v && !v.conflict) {
-      add(item, 'div', `Revenue was ${shown(v, 'revenue')}, and ${result(v)}.`);
+      add(item, 'div', `Revenue was ${shown({...v, assumed: false}, 'revenue')}, and ${result({...v, assumed: false})}.`);
       if (v.old) add(item, 'div', `Before revision: revenue ${shown(v.old, 'revenue')}, profit ${shown(v.old, 'profit')}.`, 'small');
       add(item, 'div', `From filing ${v.id}`, 'small');
-    } else if (c.range.includes(y) && !v) add(item, 'div', 'Accounts for this year are not in this data.');
-    for (const w of c.warnings.filter(w => y !== null && w.year === y)) add(item, 'div', `Check this: ${w.text}`, 'warn');
+    }
+    const lost = v?.profit < 0;
+    if (lost) item.className = 'loss';
+    const badges = new Set(c.warnings.filter(w => y !== null && w.year === y).map(w => w.badge));
+    if (lost) add(item, 'span', 'Loss', 'badge red');
+    for (const b of badges) add(item, 'span', b, 'badge');
   }
 
   const holders = c.events.filter(e => e.form === 'Annual return' && num(e.shareholders)).at(-1);
@@ -321,11 +333,10 @@ function render(c) {
   fact(c.directors.length ? `Directors, going by these filings: ${list(c.directors)}.` : 'No directors can be worked out from this data.');
   if (holders) fact(`Shareholders: ${fmt(holders.shareholders)} (${holders.financial_year} return).`);
   if (raised) fact(`Money raised from shares: ${money(raised / 1e5)}.`);
-  for (const l of c.loans) fact(`${eventText(l, c)} ${l.repaid ? `Repayment filed ${l.repaid.date || 'on an unreadable date'}${l.repaid.date < l.date ? ', before the loan; please verify' : ''}.` : 'No repayment in this data.'}`);
+  for (const l of c.loans) fact(`${eventText(l, c)} ${l.repaid ? `Repayment filed ${l.repaid.date || 'on an unreadable date'}.` : 'No repayment in this data.'}`);
 
   c.warnings.forEach(w => add($('warnings'), 'li', w.text));
   c.fixes.forEach(t => add($('fixes'), 'li', t));
-  $('care').hidden = !c.warnings.length;
 }
 
 /* ---------- start ---------- */
