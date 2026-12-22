@@ -1,0 +1,14 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Company story</title><link rel="stylesheet" href="style.css"></head><body>
+<header><h1 id="company">Company story</h1><p id="source"></p><a href="#upload">Upload a file</a></header>
+<p id="error" role="alert"></p>
+<main id="page" hidden>
+<h2 id="headline"></h2><p id="summary"></p><p class="small" id="skip"></p>
+<h3>Revenue (₹ lakh)</h3><div class="chart" id="revenue"></div>
+<h3>Profit and loss (₹ lakh)</h3><div class="chart" id="profit"></div>
+<div id="assumed" class="warn"></div><a href="#checks" id="care">Some records need care. See why.</a>
+<h3>Year by year</h3><div id="story"></div>
+<h3>People, money and loans</h3><ul id="facts"></ul>
+<h3 id="checks">What we checked</h3><ul id="warnings"></ul><ul id="fixes" class="small"></ul>
+</main>
+<section id="upload"><h3>Use your own file</h3><input type="file" id="file" accept=".json,application/json"><p class="small">JSON, up to 5 MB and 5,000 filings. Your file stays in your browser.</p></section>
+<script src="script.js"></script></body></html>

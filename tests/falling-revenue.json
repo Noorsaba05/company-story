@@ -1,0 +1,32 @@
+{
+ "company": "Falling revenue",
+ "filings": [
+  {
+   "id": "T1",
+   "form": "Accounts",
+   "filed": "2021-10-30",
+   "financial_year": "2020-21",
+   "unit": "lakhs",
+   "revenue": 200,
+   "profit": 10
+  },
+  {
+   "id": "T2",
+   "form": "Accounts",
+   "filed": "2022-10-30",
+   "financial_year": "2021-22",
+   "unit": "lakhs",
+   "revenue": 150,
+   "profit": -5
+  },
+  {
+   "id": "T3",
+   "form": "Accounts",
+   "filed": "2023-10-30",
+   "financial_year": "2022-23",
+   "unit": "lakhs",
+   "revenue": 80,
+   "profit": -20
+  }
+ ]
+}
