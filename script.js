@@ -272,6 +272,9 @@ function chart(el, c, key) {
 
 let drawn;
 function charts() {
+  const oneYear = drawn.range.length === 1;
+  for (const id of ['revenue', 'profit']) $(id).closest('section').hidden = oneYear;
+  if (oneYear) return;
   chart($('revenue'), drawn, 'revenue');
   chart($('profit'), drawn, 'profit');
 }
@@ -337,6 +340,7 @@ function render(c) {
 
   c.warnings.forEach(w => add($('warnings'), 'li', w.text));
   c.fixes.forEach(t => add($('fixes'), 'li', t));
+  $('fixes').hidden = $('fixes').previousElementSibling.hidden = !c.fixes.length;
 }
 
 /* ---------- start ---------- */
