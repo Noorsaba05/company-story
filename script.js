@@ -149,10 +149,10 @@ function headline(c) {
   const usable = c.range.filter(y => c.years[y]?.revenue != null);
   const full = usable.filter(y => y !== c.part);
   if (!usable.length) return 'There are no usable revenue figures in this data.';
-  if (!full.length) return `Revenue was ${money(c.years[usable[0]].revenue)} in ${fy(usable[0])}, a part year.`;
+  const accounts = c.range.filter(y => c.years[y]);
+  if (full.length < 2) return accounts.length === 1 ? `One year of accounts so far: ${fy(accounts[0])}.` : 'Not enough full years to compare revenue yet.';
   const A = full[0], B = full.at(-1), a = c.years[A].revenue, b = c.years[B].revenue;
   const mark = c.years[A].assumed || c.years[B].assumed ? ' (uses an assumed unit)' : '';
-  if (A === B) return `Revenue was ${money(a)} in ${fy(A)}${mark}.`;
   const span = `between ${fy(A)} and ${fy(B)}${mark}.`;
   if (a === b) return a === 0 ? `Revenue was zero ${span.replace('between', 'in both')}` : `Revenue stayed flat at ${money(a)} ${span}`;
   if (a === 0) return `Revenue rose from zero to ${money(b)} ${span}`;
@@ -166,16 +166,21 @@ function headline(c) {
 const result = v => v.profit === null ? 'profit was not given' : v.profit === 0 ? 'it broke even' :
   `${v.profit > 0 ? 'profit was' : 'the loss was'} ${v.assumed ? shown(v, 'profit').replace('−', '') : money(v.profit)}`;
 
-function summary(c) {
-  const all = c.range.filter(y => c.years[y]);
-  if (!all.length) return 'No accounts are in this data.';
-  const y = all.at(-1), v = c.years[y];
-  const latest = v.conflict ? `The latest accounts (${fy(y)}) conflict.` :
-    `Latest in this data, ${fy(y)}: revenue was ${shown(v, 'revenue')}; ${result(v)}.`;
-  const known = all.filter(y => c.years[y].profit != null), losses = known.filter(y => c.years[y].profit < 0);
-  const lossText = losses.length ? `It lost money in ${list(losses.map(fy))}.` :
-    known.length ? 'No losses in the profit figures available.' : 'No profit figures are available.';
-  return `${latest} ${lossText}`;
+function cards(c) {
+  const y = c.range.filter(y => c.years[y]).at(-1), v = c.years[y], known = c.range.filter(y => c.years[y]?.profit != null);
+  const losses = known.filter(y => c.years[y].profit < 0);
+  const figure = (k, name) => {
+    if (y === undefined) return [name, 'Not in data'];
+    const n = v[k], label = `${k === 'profit' && n < 0 ? 'Loss' : name}, ${fy(y)}`;
+    if (v.conflict) return [label, 'Unclear', 'The filed figures conflict.'];
+    if (n === null) return [label, 'Not given'];
+    const note = v.assumed ? `Assumed crores (filed as ${v.raw[k]} lakhs)` : '';
+    const tone = k === 'profit' ? (n < 0 ? 'red' : n > 0 ? 'green' : '') : '';
+    return [label, k === 'profit' && n === 0 ? 'Broke even' : money(n), note, tone];
+  };
+  return [figure('revenue', 'Revenue'), figure('profit', 'Profit'),
+    ['Loss-making years', !known.length ? 'Unknown' : losses.length ? String(losses.length) : 'None',
+      losses.length ? list(losses.map(fy)) : known.length ? 'In the profit figures available' : '', losses.length ? 'red' : '']];
 }
 
 function eventText(e, c) {
@@ -202,56 +207,112 @@ function add(parent, tag, text, cls) {
 }
 
 function chart(el, c, key) {
-  const values = c.range.map(y => c.years[y]?.[key]).filter(v => v != null);
-  const max = Math.max(0, ...values), min = Math.min(0, ...values), H = 120, span = max - min || 1;
-  const zero = 30 + max / span * H, width = Math.max(1, c.range.length) * 52;
-  const colour = v => v < 0 ? 'var(--red)' : key === 'revenue' ? 'var(--blue)' : 'var(--green)';
-  const bars = c.range.map((y, i) => {
-    const year = c.years[y], v = year?.[key], x = i * 52 + 26;
-    const text = (s, ty) => `<text x="${x}" y="${ty}">${s}</text>`;
-    let out = text(fy(y), 190) + (y === c.part ? text('part year', 202) : '');
-    if (v == null) return out + `<rect x="${x - 20}" y="${zero - 30}" width="40" height="30" fill="none" stroke="var(--mute)" stroke-dasharray="3"/>` + text(year?.conflict ? 'Unclear' : 'No data', zero - 12);
-    const h = Math.abs(v) / span * H, top = v < 0 ? zero : zero - h;
-    out += `<rect x="${x - 18}" y="${top}" width="36" height="${h}" fill="${colour(v)}"${year.assumed ? ' opacity=".45" stroke="var(--amber)" stroke-width="2" stroke-dasharray="4"' : ''}/>`;
-    out += text(signed(v), v < 0 ? top + h + 12 : top - 4);
-    if (v < 0) out += text('Loss', top + h + 24);
-    if (year.assumed) out += text('Assumed', v < 0 ? zero - 4 : top - 16);
-    return out;
-  }).join('');
-  el.innerHTML = `<svg width="${width}" height="206" role="img" aria-label="${key} by year">${bars}<line x1="0" x2="${width}" y1="${zero}" y2="${zero}" stroke="var(--mute)"/></svg>`;
-  el.scrollLeft = width;
+  const W = el.clientWidth, n = c.range.length, col = W / (n || 1), ph = W > 600 ? 220 : 160, top = 40;
+  const vals = c.range.map(y => c.years[y]?.[key] ?? null);
+  const real = vals.filter(v => v !== null);
+  const max = Math.max(0, ...real), min = Math.min(0, ...real), span = max - min || 1;
+  const py = v => top + (max - v) / span * ph, zero = py(0), height = top + ph + 80;
+  const x = i => col * (i + .5), boxes = [];
+  let shapes = '', labels = '';
+  // Draws a label only if it fits without covering another one
+  const label = (lines, cx, y) => {
+    const w = Math.max(...lines.map(t => t.length)) * 6.5;
+    const at = Math.min(Math.max(cx, w / 2 + 2), W - w / 2 - 2);
+    const box = [at - w / 2 - 1, at + w / 2 + 1, y - 12, y + (lines.length - 1) * 14 + 3];
+    if (boxes.some(o => box[0] < o[1] && box[1] > o[0] && box[2] < o[3] && box[3] > o[2])) return;
+    boxes.push(box);
+    labels += lines.map((t, i) => `<text x="${at}" y="${y + i * 14}">${t}</text>`).join('');
+  };
+
+  c.range.forEach((yr, i) => {
+    const v = vals[i], assumed = c.years[yr]?.assumed;
+    if (v === null) {
+      shapes += `<rect x="${col * i + 1}" y="${top}" width="${Math.max(col - 2, 1)}" height="${ph}" fill="var(--bg)"/>`;
+      return;
+    }
+    if (key === 'profit') {
+      const w = Math.min(col * .65, 56);
+      shapes += `<rect x="${x(i) - w / 2}" y="${Math.min(py(v), zero)}" width="${w}" height="${Math.abs(py(v) - zero)}" rx="2" fill="var(--${v < 0 ? 'red' : 'green'})"${assumed ? ' opacity=".5" stroke="var(--amber)" stroke-width="2" stroke-dasharray="4"' : ''}/>`;
+      return;
+    }
+    if (vals[i - 1] != null) {
+      const dashed = assumed || c.years[c.range[i - 1]]?.assumed;
+      shapes += `<line x1="${x(i - 1)}" y1="${py(vals[i - 1])}" x2="${x(i)}" y2="${py(v)}" stroke="var(--brand)" stroke-width="3"${dashed ? ' stroke-dasharray="6 4"' : ''}/>`;
+    }
+  });
+  if (key === 'revenue') vals.forEach((v, i) => {
+    if (v === null) return;
+    const X = x(i), Y = py(v);
+    shapes += c.years[c.range[i]].assumed
+      ? `<path d="M${X} ${Y - 8}l8 8-8 8-8-8z" fill="var(--card)" stroke="var(--amber)" stroke-width="3"/>`
+      : `<circle cx="${X}" cy="${Y}" r="${col < 20 ? 3 : 5}" fill="var(--brand)"/>`;
+  });
+
+  const all = vals.map((_, i) => i);
+  const important = [n - 1, ...all.filter(i => c.years[c.range[i]]?.assumed), 0, vals.indexOf(max), vals.indexOf(min), ...all.reverse()];
+  for (const i of new Set(important)) {
+    const v = vals[i];
+    if (i < 0 || v === undefined) continue;
+    if (v === null) { if (col >= 56) label([c.years[c.range[i]]?.conflict ? 'Unclear' : 'No data'], x(i), top + ph / 2); continue; }
+    const lines = [signed(v)];
+    if (c.years[c.range[i]].assumed) lines.unshift('Assumed');
+    if (v < 0) lines.push('Loss');
+    label(lines, x(i), v < 0 ? py(v) + 16 : py(v) - 12 - (lines.length - 1) * 14);
+  }
+  for (const i of new Set([n - 1, 0, ...vals.map((_, i) => n - 1 - i)])) if (i >= 0) {
+    const yr = c.range[i];
+    label([col < 56 ? fy(yr).slice(2) : fy(yr), ...(yr === c.part && col >= 62 ? ['part year'] : [])], x(i), top + ph + 60);
+  }
+  el.innerHTML = `<svg width="${W}" height="${height}" role="img" aria-label="${key} by financial year">${shapes}<line x1="0" x2="${W}" y1="${zero}" y2="${zero}" stroke="var(--mute)"/>${labels}</svg>`;
 }
 
+let drawn;
+function charts() {
+  chart($('revenue'), drawn, 'revenue');
+  chart($('profit'), drawn, 'profit');
+}
+addEventListener('resize', () => drawn && charts());
+
 function render(c) {
+  drawn = c;
   $('page').hidden = false;
   $('company').textContent = c.company;
   $('source').textContent = c.note || '';
   $('headline').textContent = headline(c);
-  $('summary').textContent = summary(c);
-  $('skip').textContent = c.part !== null ? `${fy(c.part)} is left out of the comparison: the company was set up partway through it.` : '';
-  for (const id of ['story', 'facts', 'warnings', 'fixes', 'assumed']) $(id).replaceChildren();
-  chart($('revenue'), c, 'revenue');
-  chart($('profit'), c, 'profit');
-  for (const y of c.range) if (c.years[y]?.assumed)
+  const compared = c.range.filter(y => y !== c.part && c.years[y]?.revenue != null).length > 1;
+  $('skip').textContent = compared && c.part !== null ? `${fy(c.part)} is left out of the comparison: the company was set up partway through it.` : '';
+  for (const id of ['cards', 'story', 'facts', 'warnings', 'fixes', 'assumed']) $(id).replaceChildren();
+  for (const [name, value, note, tone] of cards(c)) {
+    const card = add($('cards'), 'div', '', 'card');
+    add(card, 'span', name, 'small');
+    add(card, 'strong', value, `value ${tone || ''}`);
+    if (note) add(card, 'span', note, 'small');
+  }
+  charts();
+  const assumed = c.range.filter(y => c.years[y]?.assumed);
+  $('legend').textContent = [c.range.some(y => c.years[y]?.revenue == null) && 'Shaded: no usable figure.',
+    assumed.length && 'Diamond and dashed line: assumed unit.', c.part !== null && `${fy(c.part)} is a part year.`].filter(Boolean).join(' ');
+  for (const y of assumed)
     add($('assumed'), 'p', `${fy(y)}: revenue ${shown(c.years[y], 'revenue')}; profit ${shown(c.years[y], 'profit')}.`);
 
   const all = [...new Set([...c.range, ...c.events.map(e => e.year)])].sort((a, b) => (a ?? 1e9) - (b ?? 1e9));
   for (const y of all) {
-    add($('story'), 'h4', y === null ? 'Date unreadable' : fy(y) + (y === c.part ? ' (part year)' : ''));
+    const item = add($('story'), 'li', '');
+    add(item, 'h4', y === null ? 'Date unreadable' : fy(y) + (y === c.part ? ' (part year)' : ''));
     const events = c.events.filter(e => e.year === y), done = new Set();
     for (const e of events) {
       if (done.has(e)) continue;
       const join = e.form === 'Director left' && events.find(j => j.form === 'Director joined' && j.date === e.date && !done.has(j));
       if (join) done.add(join);
-      add($('story'), 'div', join ? `${join.name} replaced ${e.name} as director.` : eventText(e, c));
+      add(item, 'div', join ? `${join.name} replaced ${e.name} as director.` : eventText(e, c));
     }
     const v = c.years[y];
     if (v && !v.conflict) {
-      add($('story'), 'div', `Revenue was ${shown(v, 'revenue')}, and ${result(v)}.`);
-      if (v.old) add($('story'), 'div', `Before revision: revenue ${shown(v.old, 'revenue')}, profit ${shown(v.old, 'profit')}.`, 'small');
-      add($('story'), 'div', `From filing ${v.id}`, 'small');
-    } else if (c.range.includes(y) && !v) add($('story'), 'div', 'Accounts for this year are not in this data.');
-    for (const w of c.warnings.filter(w => y !== null && w.year === y)) add($('story'), 'div', w.text, 'warn');
+      add(item, 'div', `Revenue was ${shown(v, 'revenue')}, and ${result(v)}.`);
+      if (v.old) add(item, 'div', `Before revision: revenue ${shown(v.old, 'revenue')}, profit ${shown(v.old, 'profit')}.`, 'small');
+      add(item, 'div', `From filing ${v.id}`, 'small');
+    } else if (c.range.includes(y) && !v) add(item, 'div', 'Accounts for this year are not in this data.');
+    for (const w of c.warnings.filter(w => y !== null && w.year === y)) add(item, 'div', `Check this: ${w.text}`, 'warn');
   }
 
   const holders = c.events.filter(e => e.form === 'Annual return' && num(e.shareholders)).at(-1);
